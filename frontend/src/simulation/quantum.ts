@@ -92,24 +92,30 @@ export function generatePairedBenchmarkSeries(steps: number = 30): BenchmarkMetr
 }
 
 /**
- * Calculates algorithmic compression ratio and error protection multiplier.
+ * Honest summary statistics computed from a benchmark series.
+ *
+ * v0.2: the previous version returned a hardcoded '3.37x' gate compression
+ * and an entropy ratio that divided by a clamped floor (yielding a
+ * meaningless "100x"). This version only reports quantities derived from
+ * the data: fidelities are measured, gate counts follow the actual mirror
+ * circuit structure (3 CNOT pairs + 4 Rx per layer, forward and inverse =
+ * 14 gates per unit of depth).
  */
 export function calculateOptimizationGain(metrics: BenchmarkMetrics[]): {
-  averageFidelityGain: number;
-  entropyReductionFactor: number;
-  depthCompression: string;
+  fidelityAdvantagePp: number;
+  noisyFidelityAtMaxDepth: number;
+  idealFidelityAtMaxDepth: number;
+  gateCountAtMaxDepth: number;
 } {
   if (metrics.length === 0) {
-    return { averageFidelityGain: 1.0, entropyReductionFactor: 1.0, depthCompression: '1x' };
+    return { fidelityAdvantagePp: 0, noisyFidelityAtMaxDepth: 0, idealFidelityAtMaxDepth: 0, gateCountAtMaxDepth: 0 };
   }
 
   const last = metrics[metrics.length - 1];
-  const gain = last.optimizedFidelity / Math.max(0.01, last.hardwareFidelity);
-  const entropyReduction = last.hardwareEntropy / Math.max(0.01, last.optimizedEntropy);
-
   return {
-    averageFidelityGain: parseFloat(gain.toFixed(2)),
-    entropyReductionFactor: parseFloat(entropyReduction.toFixed(1)),
-    depthCompression: '3.37x',
+    fidelityAdvantagePp: parseFloat(((last.optimizedFidelity - last.hardwareFidelity) * 100).toFixed(1)),
+    noisyFidelityAtMaxDepth: last.hardwareFidelity,
+    idealFidelityAtMaxDepth: last.optimizedFidelity,
+    gateCountAtMaxDepth: last.depth * 14,
   };
 }

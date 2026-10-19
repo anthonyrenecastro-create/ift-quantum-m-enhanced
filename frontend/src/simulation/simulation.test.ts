@@ -73,22 +73,31 @@ test('Euler characteristic and genus prediction are consistent with topology', (
   assert.equal(predictGenus(sphereChi), 0);
 });
 
-test('Quantum benchmark series proves superiority of IFT-Classiq adaptive pathway', () => {
+test('Paired benchmark series: noiseless reference stays above noisy run', () => {
   const series = generatePairedBenchmarkSeries(25);
   assert.equal(series.length, 25);
 
   const last = series[series.length - 1];
   assert.ok(
     last.optimizedFidelity > last.hardwareFidelity,
-    'Classiq + IFT maintains higher fidelity at deep circuits'
+    'Noiseless reference maintains higher fidelity at deep circuits'
   );
   assert.ok(
     last.optimizedEntropy < last.hardwareEntropy,
-    'Classiq + IFT keeps entanglement entropy lower than raw hardware noise'
+    'Noiseless reference keeps infidelity proxy lower than noisy run'
   );
 
   const gain = calculateOptimizationGain(series);
-  assert.ok(gain.averageFidelityGain > 1.5, 'Significant fidelity advantage');
+  assert.ok(gain.fidelityAdvantagePp > 0, 'Positive fidelity advantage in percentage points');
+  assert.equal(
+    gain.gateCountAtMaxDepth,
+    last.depth * 14,
+    'Gate count follows the real mirror-circuit structure (14 gates per depth unit)'
+  );
+  assert.ok(
+    gain.noisyFidelityAtMaxDepth >= 0 && gain.noisyFidelityAtMaxDepth <= 1,
+    'Noisy fidelity is a valid probability'
+  );
 });
 
 test('Configurations match required backend files', () => {
