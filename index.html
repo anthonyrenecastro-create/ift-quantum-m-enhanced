@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IFT Quantum-M Enhanced — Experiment API</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1.5rem; line-height: 1.6; color: #1a1a2e; background: #f8f9fc; }
+  h1 { font-size: 1.6rem; }
+  code { background: #eef0f6; padding: 0.15em 0.4em; border-radius: 4px; font-size: 0.9em; }
+  pre { background: #1a1a2e; color: #dfe3f0; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.85em; }
+  .endpoint { margin: 1.5rem 0; }
+</style>
+</head>
+<body>
+  <h1>IFT Quantum-M Enhanced — Experiment API</h1>
+  <p>Live HTTP interface to the adaptive simplicial-manifold research prototype.
+     Run experiments and benchmarks against the baseline, then compare results as you augment the code.</p>
+
+  <div class="endpoint">
+    <h3><code>GET /api/configs</code></h3>
+    <p>List the five preset experiment configs (<code>fixed_control</code>, <code>adaptive_baseline</code>, <code>paired_benchmark</code>, <code>colab_smoke</code>, <code>classiq_local_step</code>).</p>
+  </div>
+
+  <div class="endpoint">
+    <h3><code>POST /api/run</code></h3>
+    <p>Run a single experiment. Body: <code>{"config": {...}}</code> — fields mirror <code>configs/*.json</code>.</p>
+    <pre>curl -X POST /api/run -H 'Content-Type: application/json' \
+  -d '{"config": {"nx": 8, "ny": 8, "steps": 1200, "seed": 11}}'</pre>
+  </div>
+
+  <div class="endpoint">
+    <h3><code>POST /api/benchmark</code></h3>
+    <p>Run a multi-seed benchmark. Body: <code>{"config": {...}, "seeds": [0,1,2]}</code> (max 5 seeds).</p>
+    <pre>curl -X POST /api/benchmark -H 'Content-Type: application/json' \
+  -d '{"config": {"topology_mode": "adaptive"}, "seeds": [0,1,2]}'</pre>
+  </div>
+
+  <p>Source: <a href="https://github.com/anthonyrenecastro-create/ift-quantum-m-enhanced">ift-quantum-m-enhanced</a> (private). Baseline: <a href="https://github.com/axiomzeta/ift-quantum-circuit-experiment">axiomzeta/ift-quantum-circuit-experiment</a>.</p>
+</body>
+</html>
