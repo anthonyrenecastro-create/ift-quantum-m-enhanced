@@ -6,14 +6,12 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-import matplotlib.pyplot as plt
 import numpy as np
 
 from src.experiments.adaptive_manifold import Config, run_experiment
 from src.experiments.benchmark import run_paired_benchmark
 from src.experiments.io import config_hash, save_run, write_json
 from src.providers import ClassicalLorenzProvider, ClassiqStateProvider, RecordedStateProvider
-from src.visualization.plotting import plot_mesh, plot_series
 
 
 def _load_config(path: str | None) -> Config:
@@ -37,6 +35,11 @@ def _resolve_provider(name: str, recorded_path: str | None):
 
 
 def _save_single_run_figures(result: dict, run_dir: Path, prefix: str = "") -> None:
+    # Lazy: matplotlib is optional (not installed in slim serverless bundles).
+    import matplotlib.pyplot as plt
+
+    from src.visualization.plotting import plot_mesh, plot_series
+
     fig_dir = run_dir / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
 

@@ -7,7 +7,6 @@ import time
 from typing import Any, Literal
 
 import numpy as np
-from scipy import linalg
 
 from src.dynamics.coupling import field_mismatch_energy
 from src.manifold.geometry import Face, triangle_quality
@@ -92,7 +91,7 @@ def _graph_metrics(adjacency: list[set[int]]) -> dict[str, float | int | None]:
             matrix[i, i] = len(neighbors)
             for j in neighbors:
                 matrix[i, j] = -1.0
-        eigenvalues = np.sort(linalg.eigvalsh(matrix))
+        eigenvalues = np.sort(np.linalg.eigvalsh(matrix))
         if len(eigenvalues) >= 2:
             spectral_gap = float(max(0.0, eigenvalues[1]))
 

@@ -11,9 +11,15 @@ import subprocess
 import sys
 from typing import Any
 
-import matplotlib
 import numpy as np
-import scipy
+
+
+def _optional_version(module_name: str) -> str | None:
+    try:
+        module = __import__(module_name)
+        return module.__version__
+    except ImportError:
+        return None
 
 
 def _to_serializable(obj: Any) -> Any:
@@ -61,8 +67,8 @@ def environment_metadata() -> dict[str, Any]:
         "system": platform.system(),
         "release": platform.release(),
         "numpy_version": np.__version__,
-        "scipy_version": scipy.__version__,
-        "matplotlib_version": matplotlib.__version__,
+        "scipy_version": _optional_version("scipy"),
+        "matplotlib_version": _optional_version("matplotlib"),
         "git_commit_sha": _git_commit_sha(),
     }
 
