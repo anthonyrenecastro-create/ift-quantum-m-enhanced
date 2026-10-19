@@ -1,1 +1,1 @@
-{"functions":{"api/*.py":{"maxDuration":60,"memory":1024}}}
+{"buildCommand":"npm run build","functions":{"api/**/*.ts":{"maxDuration":30,"memory":1024},"api/*.py":{"maxDuration":60,"memory":1024}},"outputDirectory":"dist"}

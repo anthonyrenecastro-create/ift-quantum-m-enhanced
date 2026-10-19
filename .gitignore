@@ -15,3 +15,5 @@ results/runs/*
 !results/runs/.gitkeep
 results/figures/*
 !results/figures/.gitkeep
+
+node_modules/
