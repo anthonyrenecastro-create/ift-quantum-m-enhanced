@@ -50,8 +50,8 @@ export const FooterAndProvenance: React.FC = () => {
                 <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">
                   Quantum Compiler
                 </span>
-                <span className="text-purple-400 font-semibold block">Classiq SDK v0.42.0</span>
-                <span className="text-slate-400 text-[11px]">Qiskit 1.0.2 Transpiler</span>
+                <span className="text-purple-400 font-semibold block">Not connected</span>
+                <span className="text-slate-400 text-[11px]">Classiq integration planned — no synthesis executed</span>
               </div>
 
               <div className="p-3 bg-slate-950/70 rounded-xl border border-slate-800/80">

@@ -75,8 +75,9 @@ export const DocModal: React.FC = () => {
                 3. Classiq Compiler Integration
               </h2>
               <p>
-                Classiq’s synthesis engine automatically maps the manifold adjacency graph into native hardware coupling trees, 
-                reducing two-qubit gate depth by 70% and suppressing noise syndromes via topological stabilizer surgery.
+                A Classiq synthesis integration is planned to map the manifold adjacency graph into native hardware coupling
+                trees, with the goal of reducing two-qubit gate depth. No Classiq synthesis has been executed yet, so no
+                gate-depth reduction has been measured.
               </p>
             </>
           ) : (

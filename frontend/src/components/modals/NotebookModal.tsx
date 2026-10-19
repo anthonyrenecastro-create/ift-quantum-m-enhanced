@@ -88,7 +88,7 @@ export const NotebookModal: React.FC = () => {
                 IFT_Quantum_Manifold_Prototype.ipynb
               </h3>
               <p className="text-xs text-slate-400">
-                Interactive Jupyter Notebook • Python 3.11 Kernel • Classiq v0.42
+                Interactive Jupyter Notebook • Python 3.11 Kernel • <span className="text-amber-300">illustrative mockup — outputs are not executed results</span>
               </p>
             </div>
           </div>
@@ -175,7 +175,7 @@ print("Topological qubits are protected against local environmental noise.")`}
             <div className="text-emerald-400">Generated 2000 phase space coordinates.</div>
             <div className="text-cyan-400">Manifold synthesized: Genus g=2, Euler char=-2</div>
             <div className="text-purple-300">Betti numbers: beta_0=1, beta_1=4, beta_2=2</div>
-            <div className="text-emerald-300 font-bold mt-1">✓ Topological fault-tolerance cycle verified. Error suppression: 3.37x.</div>
+            <div className="text-emerald-300 font-bold mt-1">○ Topological fault-tolerance cycle: not yet executed on hardware — see the live Braket benchmark for measured data.</div>
           </div>
 
         </div>

@@ -50,7 +50,7 @@ interface ExperimentContextType {
   // Providers Status
   providersStatus: {
     classicalLorenz: 'STREAMING' | 'PAUSED' | 'CALIBRATING';
-    classiqProvider: 'SYNTHESIZED' | 'OPTIMIZING' | 'IDLE';
+    classiqProvider: 'PRESET' | 'IDLE';  // v0.2: no live Classiq synthesis; PRESET = illustrative config only
     simulatorProvider: 'ACTIVE' | 'STANDBY';
   };
 
@@ -109,7 +109,7 @@ export const ExperimentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Mock Providers Status
   const [providersStatus] = useState({
     classicalLorenz: 'STREAMING' as const,
-    classiqProvider: isAdaptive ? ('SYNTHESIZED' as const) : ('IDLE' as const),
+    classiqProvider: isAdaptive ? ('PRESET' as const) : ('IDLE' as const),
     simulatorProvider: 'ACTIVE' as const,
   });
 
@@ -144,7 +144,7 @@ export const ExperimentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setSelectedStep,
         providersStatus: {
           ...providersStatus,
-          classiqProvider: isAdaptive ? 'SYNTHESIZED' : 'IDLE',
+          classiqProvider: isAdaptive ? 'PRESET' : 'IDLE',
         },
         activeModal,
         setActiveModal,

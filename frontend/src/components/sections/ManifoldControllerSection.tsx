@@ -155,7 +155,7 @@ export const ManifoldControllerSection: React.FC = () => {
                   <span className="text-cyan-400 font-semibold">{edges.length} CZ Links</span>
                 </div>
                 <div className="flex justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800/80">
-                  <span className="text-slate-400">Classiq Synthesis Engine:</span>
+                  <span className="text-slate-400">Circuit Preset:</span>
                   <span className="text-purple-400 font-semibold">
                     {configData.circuit_optimization.engine}
                   </span>

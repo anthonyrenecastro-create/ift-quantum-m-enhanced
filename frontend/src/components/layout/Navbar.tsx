@@ -72,7 +72,7 @@ export const Navbar: React.FC = () => {
                 ? 'bg-cyan-600 text-white font-semibold shadow-lg shadow-cyan-600/30 border border-cyan-400'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
-            title="High-genus Riemannian manifold with Classiq algorithmic synthesis"
+            title="High-genus Riemannian manifold (illustrative visualization)"
           >
             <span className="sm:hidden">adaptive</span>
             <span className="hidden sm:inline">adaptive_baseline.json</span>
