@@ -81,6 +81,8 @@ async function awsFetch(opts: {
   const u = new URL(opts.url);
   const headers: Record<string, string> = { host: u.host };
   if (opts.body !== undefined) headers['content-type'] = opts.contentType || 'application/octet-stream';
+  // S3 requires x-amz-content-sha256 on all requests (InvalidRequest 400 without it)
+  headers['x-amz-content-sha256'] = sha256Hex(opts.body || '');
   const signed = signV4({
     method: opts.method,
     host: u.host,
