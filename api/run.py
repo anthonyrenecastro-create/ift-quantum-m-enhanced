@@ -2,6 +2,9 @@
 
 POST /api/run  with JSON body {"config": {...}}  -> experiment result JSON
 GET  /api/run  -> usage info
+
+Note: heavy imports are done lazily inside the handler. Module-level
+numpy/scipy imports hang Vercel's Python cold start; function-level works.
 """
 import json
 import os
@@ -10,11 +13,10 @@ from http.server import BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import numpy as np
-from src.experiments.adaptive_manifold import Config, run_experiment
-
 
 def to_jsonable(obj):
+    import numpy as np  # lazy: see module docstring
+
     if isinstance(obj, np.ndarray):
         return obj.tolist()
     if isinstance(obj, (np.floating, np.integer)):
@@ -24,10 +26,6 @@ def to_jsonable(obj):
     if isinstance(obj, (list, tuple, set)):
         return [to_jsonable(v) for v in obj]
     return obj
-
-
-# Only allow known Config fields through
-CONFIG_FIELDS = {f for f in Config.__dataclass_fields__}
 
 
 class handler(BaseHTTPRequestHandler):
@@ -48,6 +46,8 @@ class handler(BaseHTTPRequestHandler):
         })
 
     def do_POST(self):
+        from src.experiments.adaptive_manifold import Config, run_experiment  # lazy
+
         try:
             length = int(self.headers.get("Content-Length", 0))
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -55,17 +55,16 @@ class handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Invalid JSON body."})
 
         raw = data.get("config", {}) or {}
-        unknown = set(raw) - CONFIG_FIELDS
+        fields = set(Config.__dataclass_fields__)
+        unknown = set(raw) - fields
         if unknown:
             return self._send(400, {"error": f"Unknown config fields: {sorted(unknown)}"})
 
         try:
-            config = Config(**raw)
-            result = run_experiment(config)
+            result = run_experiment(Config(**raw))
         except Exception as exc:  # noqa: BLE001 - surface as JSON
             return self._send(500, {"error": "Experiment failed.", "detail": str(exc)[:500]})
 
-        # Slim the payload: drop heavy internals, keep the science
         slim = {
             "config": to_jsonable(raw),
             "final_objective": result["history_obj"][-1],

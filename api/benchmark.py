@@ -3,6 +3,8 @@
 POST /api/benchmark with JSON body {"config": {...}, "seeds": [0,1,2]}
   -> aggregated benchmark JSON (mean final objective / sync / accepted flips).
 Seeds default to [0, 1, 2]; keep it small, serverless timeouts apply.
+
+Note: heavy imports are lazy (module-level numpy/scipy hangs Vercel cold start).
 """
 import json
 import os
@@ -11,12 +13,10 @@ from http.server import BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import numpy as np
-from src.experiments.adaptive_manifold import Config
-from src.experiments.benchmark import run_benchmark
-
 
 def to_jsonable(obj):
+    import numpy as np  # lazy: see module docstring
+
     if isinstance(obj, np.ndarray):
         return obj.tolist()
     if isinstance(obj, (np.floating, np.integer)):
@@ -28,7 +28,6 @@ def to_jsonable(obj):
     return obj
 
 
-CONFIG_FIELDS = {f for f in Config.__dataclass_fields__}
 MAX_SEEDS = 5
 
 
@@ -48,6 +47,9 @@ class handler(BaseHTTPRequestHandler):
         })
 
     def do_POST(self):
+        from src.experiments.adaptive_manifold import Config  # lazy
+        from src.experiments.benchmark import run_benchmark  # lazy
+
         try:
             length = int(self.headers.get("Content-Length", 0))
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -55,7 +57,7 @@ class handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "Invalid JSON body."})
 
         raw = data.get("config", {}) or {}
-        unknown = set(raw) - CONFIG_FIELDS
+        unknown = set(raw) - set(Config.__dataclass_fields__)
         if unknown:
             return self._send(400, {"error": f"Unknown config fields: {sorted(unknown)}"})
 
