@@ -11,6 +11,7 @@
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { BraketClient, CreateQuantumTaskCommand } from '@aws-sdk/client-braket';
+import { rateLimit, clientIp, checkBraketQuota, recordBraketTasks, validateSubmitBody, estimateCost, maxCostUsd } from '../_lib/rate-limit.js';
 
 const DM1_ARN = 'arn:aws:braket:::device/quantum-simulator/amazon/dm1'; // density-matrix simulator: supports noise pragmas (SV1 is state-vector, noiseless-only)
 const RESULTS_BUCKET = 'ift-quantum-lab-artifacts-397450412448';
@@ -60,10 +61,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(503).json({ error: 'AWS credentials not configured on the server.' });
   }
 
-  const body = (req.body || {}) as { depths?: number[]; shots?: number; noiseP?: number };
-  const depths = (body.depths || [2, 6, 10, 14, 18, 22]).slice(0, 8);
-  const shots = Math.min(Math.max(body.shots || 300, 10), 1000);
-  const noiseP = body.noiseP ?? 0.03;
+  // v0.2 hardening: rate limit, input validation, daily quota, cost cap
+  const rl = rateLimit(`braket:${clientIp(req)}`, { windowMs: 60_000, maxHits: 10 });
+  if (!rl.allowed) return res.status(429).json({ error: 'Rate limited', retryAfterMs: rl.retryAfterMs });
+
+  const v = validateSubmitBody(req.body || {});
+  if (!v.ok) return res.status(400).json({ error: v.error });
+  const depths = v.depths!;
+  const shots = v.shots!;
+  const noiseP = v.noiseP!;
+
+  const tasksRequested = depths.length * 2; // noisy + ideal per depth
+  const quota = checkBraketQuota(tasksRequested);
+  if (!quota.allowed) {
+    return res.status(429).json({ error: 'Daily Braket task quota exhausted', quota: { used: quota.used, limit: quota.limit } });
+  }
+  const cost = estimateCost(tasksRequested, shots);
+  if (cost > maxCostUsd()) {
+    return res.status(402).json({ error: `Estimated cost $${cost.toFixed(2)} exceeds per-request cap $${maxCostUsd().toFixed(2)}` });
+  }
 
   const region = process.env.AWS_REGION || 'us-east-1';
   const client = new BraketClient({
@@ -98,8 +114,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
+  recordBraketTasks(tasks.length);
+
   return res.status(200).json({
     tasks, shots, noiseP, device: 'DM1',
+    estimatedCostUsd: +cost.toFixed(4),
     note: 'AWS Braket DM1 density-matrix simulator; noisy line uses depolarizing noise pragmas',
   });
 }
