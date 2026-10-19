@@ -21,7 +21,7 @@ import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 
 const RESULTS_BUCKET = 'ift-quantum-lab-artifacts-397450412448';
 
-interface TaskRef { depth: number; variant: string; taskArn: string; }
+interface TaskRef { depth: number; variant?: string; condition?: string; taskArn: string; }
 
 function taskIdFromArn(arn: string): string {
   return arn.split('/').pop() || '';
@@ -69,8 +69,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let allDone = true;
 
   for (const t of tasks) {
+    const variant = t.variant || t.condition || 'unknown';
     const entry: Record<string, unknown> = {
-      depth: t.depth, variant: t.variant, taskArn: t.taskArn, status: 'UNKNOWN',
+      depth: t.depth, variant, taskArn: t.taskArn, status: 'UNKNOWN',
     };
     try {
       const meta = await braket.send(new GetQuantumTaskCommand({ quantumTaskArn: t.taskArn }));

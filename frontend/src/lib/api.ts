@@ -103,10 +103,12 @@ export async function submitAssessmentRuns(runs: AssessRun[], shots?: number): P
 }
 
 export async function pollAssessment(tasks: AssessTask[], ideals: Record<string, number[]>, s3Prefix: string): Promise<{ complete: boolean; results: AssessResult[] }> {
+  // submit returns `condition`; poll accepts `variant` or `condition` — normalize here
+  const normalized = tasks.map((t: any) => ({ depth: t.depth, variant: t.variant || t.condition, taskArn: t.taskArn }));
   const res = await fetch('/api/quantum/poll', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tasks, ideals, s3Prefix }),
+    body: JSON.stringify({ tasks: normalized, ideals, s3Prefix }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
