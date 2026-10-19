@@ -16,16 +16,21 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def to_jsonable(obj):
     import numpy as np  # lazy: see module docstring
+    from dataclasses import asdict, is_dataclass  # lazy
 
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return {k: to_jsonable(v) for k, v in asdict(obj).items()}
     if isinstance(obj, np.ndarray):
         return obj.tolist()
-    if isinstance(obj, (np.floating, np.integer)):
+    if isinstance(obj, (np.floating, np.integer, np.bool_)):
         return obj.item()
     if isinstance(obj, dict):
         return {str(k): to_jsonable(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple, set)):
         return [to_jsonable(v) for v in obj]
-    return obj
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj
+    return str(obj)  # last resort: never let serialization 500 the function
 
 
 class handler(BaseHTTPRequestHandler):
