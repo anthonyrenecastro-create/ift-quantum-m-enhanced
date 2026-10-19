@@ -1,83 +1,178 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
-import { S3Client, CreateBucketCommand, PutObjectCommand, HeadBucketCommand } from '@aws-sdk/client-s3';
+import { createHash, createHmac } from 'crypto';
 
-function awsConfig() {
-  const region = process.env.AWS_REGION || 'us-east-1';
-  return {
-    region,
-    credentials: {
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
-    },
-  };
+// ---------------------------------------------------------------------------
+// Minimal SigV4 signer (no AWS SDK) — keeps the serverless bundle tiny.
+// ---------------------------------------------------------------------------
+
+function sha256Hex(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
 }
 
-function credsPresent() {
-  return !!(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+function hmac(key: Buffer | string, data: string): Buffer {
+  return createHmac('sha256', key).update(data).digest();
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+interface SigV4Params {
+  method: string;
+  host: string;
+  path: string;
+  query?: string;
+  headers: Record<string, string>;
+  body?: string;
+  region: string;
+  service: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+function signV4(p: SigV4Params): Record<string, string> {
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const dateStamp = amzDate.slice(0, 8);
+
+  const headerNames = Object.keys(p.headers).map((h) => h.toLowerCase()).sort();
+  const canonicalHeaders = headerNames
+    .map((h) => `${h}:${p.headers[h].trim().replace(/\s+/g, ' ')}\n`)
+    .join('');
+  const signedHeaders = headerNames.join(';');
+  const payloadHash = sha256Hex(p.body || '');
+
+  const canonicalRequest = [
+    p.method,
+    p.path,
+    p.query || '',
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const scope = `${dateStamp}/${p.region}/${p.service}/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    scope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const kDate = hmac('AWS4' + p.secretAccessKey, dateStamp);
+  const kRegion = hmac(kDate, p.region);
+  const kService = hmac(kRegion, p.service);
+  const kSigning = hmac(kService, 'aws4_request');
+  const signature = hmac(kSigning, stringToSign).toString('hex');
+
+  const out: Record<string, string> = { ...p.headers };
+  out['x-amz-date'] = amzDate;
+  out['Authorization'] =
+    `AWS4-HMAC-SHA256 Credential=${p.accessKeyId}/${scope}, ` +
+    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+  return out;
+}
+
+async function awsFetch(opts: {
+  method: string;
+  url: string;
+  region: string;
+  service: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  body?: string;
+  contentType?: string;
+}): Promise<Response> {
+  const u = new URL(opts.url);
+  const headers: Record<string, string> = { host: u.host };
+  if (opts.body !== undefined) headers['content-type'] = opts.contentType || 'application/octet-stream';
+  const signed = signV4({
+    method: opts.method,
+    host: u.host,
+    path: u.pathname || '/',
+    query: u.search ? u.search.slice(1) : '',
+    headers,
+    body: opts.body,
+    region: opts.region,
+    service: opts.service,
+    accessKeyId: opts.accessKeyId,
+    secretAccessKey: opts.secretAccessKey,
+  });
+  return fetch(opts.url, { method: opts.method, headers: signed, body: opts.body });
+}
+
+// ---------------------------------------------------------------------------
+// Handler
+// ---------------------------------------------------------------------------
+
+interface Step { stage: string; message: string; }
+
+export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
-  if (!credsPresent()) {
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID || '';
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || '';
+  if (!accessKeyId || !secretAccessKey) {
     return res.status(503).json({ error: 'AWS credentials not configured on the server.' });
   }
-
+  const region = process.env.AWS_REGION || 'us-east-1';
   const { experimentConfig, experimentId } = req.body || {};
-  const cfg = awsConfig();
-  const region = cfg.region;
-  const steps: { stage: string; message: string }[] = [];
+  const steps: Step[] = [];
 
   try {
     // 1. Validate credentials via STS
-    const sts = new STSClient(cfg);
-    const identity = await sts.send(new GetCallerIdentityCommand({}));
-    const accountId = identity.Account || 'unknown';
-    steps.push({
-      stage: 'iam',
-      message: `[STS] Credentials valid. Account ${accountId}, identity ${identity.Arn || 'unknown'}.`,
+    const stsBody = 'Action=GetCallerIdentity&Version=2011-06-15';
+    const stsRes = await awsFetch({
+      method: 'POST',
+      url: 'https://sts.amazonaws.com/',
+      region: 'us-east-1',
+      service: 'sts',
+      accessKeyId,
+      secretAccessKey,
+      body: stsBody,
+      contentType: 'application/x-www-form-urlencoded; charset=utf-8',
     });
+    if (!stsRes.ok) throw new Error(`STS validation failed (HTTP ${stsRes.status})`);
+    const stsXml = await stsRes.text();
+    const accountId = (stsXml.match(/<Account>([^<]+)<\/Account>/) || [])[1] || 'unknown';
+    const arn = (stsXml.match(/<Arn>([^<]+)<\/Arn>/) || [])[1] || 'unknown';
+    steps.push({ stage: 'iam', message: `[STS] Credentials valid. Account ${accountId}, identity ${arn}.` });
 
     // 2. Ensure S3 bucket for experiment artifacts
     const bucket = `ift-quantum-lab-artifacts-${accountId}`.toLowerCase();
-    const s3 = new S3Client(cfg);
-    let bucketReady = false;
-    try {
-      await s3.send(new HeadBucketCommand({ Bucket: bucket }));
-      bucketReady = true;
+    const s3Host = region === 'us-east-1' ? 's3.amazonaws.com' : `s3.${region}.amazonaws.com`;
+    const headRes = await awsFetch({
+      method: 'HEAD', url: `https://${bucket}.${s3Host}/`,
+      region, service: 's3', accessKeyId, secretAccessKey,
+    });
+    if (headRes.ok) {
       steps.push({ stage: 's3', message: `[S3] Bucket s3://${bucket} already exists — reusing.` });
-    } catch {
-      const params: any = { Bucket: bucket };
-      if (region !== 'us-east-1') {
-        params.CreateBucketConfiguration = { LocationConstraint: region };
+    } else {
+      const createBody = region === 'us-east-1' ? '' :
+        `<?xml version="1.0" encoding="UTF-8"?><CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>${region}</LocationConstraint></CreateBucketConfiguration>`;
+      const createRes = await awsFetch({
+        method: 'PUT', url: `https://${bucket}.${s3Host}/`,
+        region, service: 's3', accessKeyId, secretAccessKey,
+        body: createBody, contentType: 'application/xml',
+      });
+      if (!createRes.ok && createRes.status !== 409) {
+        throw new Error(`S3 bucket creation failed (HTTP ${createRes.status})`);
       }
-      await s3.send(new CreateBucketCommand(params));
       steps.push({ stage: 's3', message: `[S3] Created bucket s3://${bucket} in ${region}.` });
     }
 
     // 3. Persist the experiment config to S3
     const expId = experimentId || `exp_${Date.now()}`;
     const key = `experiments/${expId}/config.json`;
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        Body: JSON.stringify({ experimentId: expId, savedAt: new Date().toISOString(), config: experimentConfig || {} }, null, 2),
-        ContentType: 'application/json',
-      })
-    );
+    const payload = JSON.stringify(
+      { experimentId: expId, savedAt: new Date().toISOString(), config: experimentConfig || {} }, null, 2);
+    const putRes = await awsFetch({
+      method: 'PUT', url: `https://${bucket}.${s3Host}/${key}`,
+      region, service: 's3', accessKeyId, secretAccessKey,
+      body: payload, contentType: 'application/json',
+    });
+    if (!putRes.ok) throw new Error(`S3 upload failed (HTTP ${putRes.status})`);
     steps.push({ stage: 's3', message: `[S3] Saved experiment config to s3://${bucket}/${key}.` });
 
     return res.status(200).json({
-      success: true,
-      accountId,
-      region,
-      bucket,
-      configKey: key,
-      experimentId: expId,
-      steps,
+      success: true, accountId, region, bucket, configKey: key,
+      experimentId: expId, steps,
       consoleUrl: `https://s3.console.aws.amazon.com/s3/buckets/${bucket}?region=${region}`,
     });
   } catch (err: any) {

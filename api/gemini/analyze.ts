@@ -1,5 +1,4 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GoogleGenAI } from '@google/genai';
+// Dependency-free Gemini analysis endpoint (uses the REST API directly).
 
 const SYSTEM_PROMPT = `You are a quantum information scientist specializing in Information Field Theory (IFT) and topological quantum computing. You analyze experiment data from a quantum manifold simulation lab.
 
@@ -12,7 +11,7 @@ The lab simulates:
 
 Be precise, quantitative, and honest. Reference actual numbers from the data. Distinguish simulated results from what real hardware would show. Keep responses focused and under 300 words unless asked for more. Use plain language for complex ideas but don't dumb down the physics.`;
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
@@ -28,19 +27,42 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const prompt = `Experiment data (JSON):\n${JSON.stringify(experiment).slice(0, 12000)}\n\nQuestion: ${question}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
-      config: { systemInstruction: SYSTEM_PROMPT, maxOutputTokens: 1024 },
-    });
-
-    return res.status(200).json({ answer: response.text });
+    const apiRes = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [
+            {
+              parts: [
+                {
+                  text:
+                    `Question: ${question}\n\nExperiment data:\n` +
+                    JSON.stringify(experiment).slice(0, 12000),
+                },
+              ],
+            },
+          ],
+          generationConfig: { maxOutputTokens: 1024, temperature: 0.4 },
+        }),
+      }
+    );
+    if (!apiRes.ok) {
+      const errText = await apiRes.text();
+      throw new Error(`Gemini API HTTP ${apiRes.status}: ${errText.slice(0, 200)}`);
+    }
+    const data: any = await apiRes.json();
+    const answer =
+      data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') ||
+      'No answer returned.';
+    return res.status(200).json({ answer });
   } catch (err: any) {
-    console.error('Gemini error:', err?.message);
-    const diagnostic = (err?.message || 'Gemini request failed.').slice(0, 300);
-    return res.status(500).json({ error: 'Gemini request failed.', diagnostic });
+    console.error('Gemini analyze error:', err?.message);
+    return res.status(500).json({ error: err?.message || 'Analysis failed.' });
   }
 }
