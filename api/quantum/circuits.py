@@ -167,6 +167,53 @@ def _counts(gates):
     return n1, n2
 
 
+def _hellinger_lists(p, q):
+    import numpy as np  # lazy
+    p = np.asarray(p)
+    q = np.asarray(q)
+    return float(np.sum(np.sqrt(p * q)) ** 2)
+
+
+def _ift_adaptive_optimize(gates, geometry_weight=0.30, passes=2):
+    """IFT-style adaptive surgery (mirrors adaptive_manifold.py).
+
+    Joint objective: field loss + geometry_weight * complexity, where
+    field loss = 1 - Hellinger(ideal_orig, ideal_candidate) and
+    complexity = n_gates / n_max. Starting from the peephole result,
+    greedily remove gates (least-critical first) whenever the joint
+    objective decreases.
+
+    Unlike peephole (exact unitary preservation), IFT accepts small field
+    distortion when the geometry (gate-count) payoff justifies it — the
+    adaptive-manifold philosophy: topology adapts to the field.
+    Returns (gates, n_removed).
+    """
+    gates = _optimize(gates)  # conventional baseline first; IFT builds on it
+    ideal_orig = _ideal_distribution(gates, 4)
+    n_max = len(gates)
+    if n_max == 0:
+        return gates, 0
+    n_removed = 0
+    for _ in range(passes):
+        order = sorted(
+            range(len(gates)),
+            key=lambda i: abs(gates[i][2]) if gates[i][0] in ("rx", "ry", "rz") else 10.0,
+        )
+        j_cur = (1.0 - _hellinger_lists(ideal_orig, _ideal_distribution(gates, 4))) \
+            + geometry_weight * (len(gates) / n_max)
+        for i in sorted(order, reverse=True):
+            if i >= len(gates):
+                continue
+            trial = gates[:i] + gates[i + 1:]
+            j_new = (1.0 - _hellinger_lists(ideal_orig, _ideal_distribution(trial, 4))) \
+                + geometry_weight * (len(trial) / n_max)
+            if j_new < j_cur:
+                gates = trial
+                j_cur = j_new
+                n_removed += 1
+    return gates, n_removed
+
+
 class handler(BaseHTTPRequestHandler):
     def _send(self, code, payload):
         body = json.dumps(payload).encode()
@@ -201,19 +248,26 @@ class handler(BaseHTTPRequestHandler):
         for d in depths:
             raw = _build_ansatz(n_qubits, d, seed + d)
             opt = _optimize(raw)
+            ift, ift_removed = _ift_adaptive_optimize(raw, geometry_weight=0.30)
             r1, r2 = _counts(raw)
             o1, o2 = _counts(opt)
+            i1, i2 = _counts(ift)
             ideals[str(d)] = _ideal_distribution(raw, n_qubits)
             metrics[str(d)] = {
-                "raw_gates": len(raw), "opt_gates": len(opt),
+                "raw_gates": len(raw), "opt_gates": len(opt), "ift_gates": len(ift),
                 "raw_1q": r1, "raw_2q": r2, "opt_1q": o1, "opt_2q": o2,
+                "ift_1q": i1, "ift_2q": i2,
                 "reduction_pct": round((1 - len(opt) / len(raw)) * 100, 1),
+                "ift_reduction_pct": round((1 - len(ift) / len(raw)) * 100, 1),
+                "ift_surgeries": ift_removed,
                 "seed": seed + d,
             }
             runs.append({"depth": d, "variant": "raw",
                          "qasm": _to_qasm(raw, n_qubits, p1, p2)})
             runs.append({"depth": d, "variant": "optimized",
                          "qasm": _to_qasm(opt, n_qubits, p1, p2)})
+            runs.append({"depth": d, "variant": "ift_adaptive",
+                         "qasm": _to_qasm(ift, n_qubits, p1, p2)})
 
         self._send(200, {
             "runs": runs,
@@ -222,5 +276,6 @@ class handler(BaseHTTPRequestHandler):
             "n_qubits": n_qubits,
             "noise": {"p1q": p1, "p2q": p2},
             "optimizer": "peephole: commutation-aware 1q fusion + self-inverse cancellation + zero-angle removal",
+            "ift_optimizer": "adaptive surgery: joint field+geometry objective (geometry_weight=0.30, mirrors adaptive_manifold.py)",
             "ideal_reference": "exact local 4-qubit statevector simulation",
         })

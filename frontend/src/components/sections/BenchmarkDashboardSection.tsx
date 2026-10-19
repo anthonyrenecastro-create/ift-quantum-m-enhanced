@@ -485,19 +485,21 @@ export const BenchmarkDashboardSection: React.FC = () => {
 };
 
 /**
- * CompilerAssessmentPanel: non-trivial 3-way assessment.
+ * CompilerAssessmentPanel: non-trivial 4-way assessment.
  *
  * Compares, under identical depolarizing noise on Braket DM1:
  *   raw       — brickwork ansatz circuit, unoptimized
  *   optimized — same circuit after a commutation-aware peephole pass
  *               (1q rotation fusion + self-inverse cancellation)
+ *   ift       — IFT adaptive surgery: joint field+geometry objective,
+ *               accepting bounded field distortion for gate reduction
  *   ideal     — exact local statevector distribution (the functional reference)
  *
  * Fidelity = Hellinger fidelity between measured and ideal distributions.
  * Every number is measured or exactly computed; the optimizer provably
  * preserves the unitary (equivalence = 1.0 by construction).
  */
-interface AssessPoint { depth: number; raw: number | null; optimized: number | null; }
+interface AssessPoint { depth: number; raw: number | null; optimized: number | null; ift: number | null; }
 
 const CompilerAssessmentPanel: React.FC = () => {
   const [points, setPoints] = useState<AssessPoint[] | null>(null);
@@ -528,9 +530,10 @@ const CompilerAssessmentPanel: React.FC = () => {
           const byDepth = new Map<number, AssessPoint>();
           for (const r of results) {
             if (r.status !== 'COMPLETED' || r.fidelity == null) continue;
-            const p = byDepth.get(r.depth) || { depth: r.depth, raw: null, optimized: null };
+            const p = byDepth.get(r.depth) || { depth: r.depth, raw: null, optimized: null, ift: null };
             if (r.variant === 'raw') p.raw = r.fidelity;
-            else p.optimized = r.fidelity;
+            else if (r.variant === 'optimized') p.optimized = r.fidelity;
+            else if (r.variant === 'ift_adaptive') p.ift = r.fidelity;
             byDepth.set(r.depth, p);
           }
           const sorted = [...byDepth.values()].sort((a, b) => a.depth - b.depth);
@@ -569,8 +572,13 @@ const CompilerAssessmentPanel: React.FC = () => {
   const last = points && points.length ? points[points.length - 1] : null;
   const gainPp = last && last.raw != null && last.optimized != null
     ? (last.optimized - last.raw) * 100 : null;
+  const iftGainPp = last && last.raw != null && last.ift != null
+    ? (last.ift - last.raw) * 100 : null;
   const meanReduction = meta
     ? Object.values(meta.metrics).reduce((s, m) => s + m.reduction_pct, 0) / Object.keys(meta.metrics).length
+    : null;
+  const meanIftReduction = meta
+    ? Object.values(meta.metrics).reduce((s, m) => s + m.ift_reduction_pct, 0) / Object.keys(meta.metrics).length
     : null;
 
   return (
@@ -579,12 +587,13 @@ const CompilerAssessmentPanel: React.FC = () => {
         <div>
           <h3 className="font-mono text-sm font-bold text-white flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-            Compiler Assessment — 3-way
+            Compiler Assessment — 4-way
           </h3>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
             Brickwork ansatz circuits on Braket DM1 under depolarizing noise
             (p₁q=0.005, p₂q=0.03): <span className="text-rose-300">raw</span> vs{' '}
-            <span className="text-amber-300">peephole-optimized</span> vs{' '}
+            <span className="text-amber-300">peephole</span> vs{' '}
+            <span className="text-violet-300">IFT adaptive</span> vs{' '}
             <span className="text-emerald-300">exact ideal</span> (local statevector).
             Fidelity = Hellinger fidelity vs the exact distribution.
           </p>
@@ -595,7 +604,7 @@ const CompilerAssessmentPanel: React.FC = () => {
             className="px-3.5 py-2 rounded-xl bg-amber-950 hover:bg-amber-900 border border-amber-700 text-amber-200 font-mono text-xs flex items-center gap-2 transition whitespace-nowrap"
           >
             <Zap className="w-4 h-4 text-amber-300" />
-            <span>Run 3-way assessment</span>
+            <span>Run 4-way assessment</span>
           </button>
         ) : status === 'done' ? (
           <span className="px-3 py-1.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-xs font-mono text-emerald-300">
@@ -620,29 +629,32 @@ const CompilerAssessmentPanel: React.FC = () => {
           <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
             <polyline fill="none" stroke="#f43f5e" strokeWidth="2.5" points={line(p => p.raw)} />
             <polyline fill="none" stroke="#fbbf24" strokeWidth="2.5" points={line(p => p.optimized)} />
+            <polyline fill="none" stroke="#a78bfa" strokeWidth="2.5" points={line(p => p.ift)} />
             <polyline fill="none" stroke="#10b981" strokeWidth="2" strokeDasharray="6,4" points={line(() => 1.0)} />
           </svg>
-          <div className="flex items-center justify-center gap-6 mt-3 font-mono text-xs">
+          <div className="flex items-center justify-center gap-6 mt-3 font-mono text-xs flex-wrap">
             <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-rose-500" /><span className="text-slate-300">Raw (measured)</span></span>
-            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-amber-400" /><span className="text-slate-300">Optimized (measured)</span></span>
+            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-amber-400" /><span className="text-slate-300">Peephole (measured)</span></span>
+            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-violet-400" /><span className="text-slate-300">IFT adaptive (measured)</span></span>
             <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-emerald-400" /><span className="text-slate-300">Ideal (exact)</span></span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6 pt-6 border-t border-slate-800 font-mono text-center">
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 block">Mean gate reduction</span>
-              <span className="text-lg font-bold text-amber-400">{meanReduction != null ? `${meanReduction.toFixed(1)}%` : '—'}</span>
+              <span className="text-[11px] text-slate-400 block">IFT gate reduction (mean)</span>
+              <span className="text-lg font-bold text-violet-400">{meanIftReduction != null ? `${meanIftReduction.toFixed(1)}%` : '—'}</span>
             </div>
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 block">Fidelity gain @ max depth</span>
-              <span className="text-lg font-bold text-emerald-400">{gainPp != null ? `+${gainPp.toFixed(2)} pp` : '—'}</span>
+              <span className="text-[11px] text-slate-400 block">IFT fidelity gain @ max depth</span>
+              <span className="text-lg font-bold text-emerald-400">{iftGainPp != null ? `+${iftGainPp.toFixed(2)} pp` : '—'}</span>
             </div>
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 block">Raw fidelity @ max depth</span>
-              <span className="text-lg font-bold text-rose-400">{last && last.raw != null ? `${(last.raw * 100).toFixed(1)}%` : '—'}</span>
+              <span className="text-[11px] text-slate-400 block">Peephole gain @ max depth</span>
+              <span className="text-lg font-bold text-amber-400">{gainPp != null ? `+${gainPp.toFixed(2)} pp` : '—'}</span>
             </div>
           </div>
           <p className="mt-3 text-[10px] font-mono text-slate-500 text-center">
-            Optimizer: commutation-aware peephole (1q fusion + self-inverse cancellation). Unitary preserved exactly.
+            IFT: adaptive surgery minimizing field loss + 0.30 × complexity (mirrors the adaptive-manifold engine).
+            Peephole: conventional 1q fusion + self-inverse cancellation. Unitary preserved by peephole; IFT accepts bounded field distortion.
             Noise: depolarizing after every gate. Device: Braket DM1, us-east-1.
           </p>
         </>

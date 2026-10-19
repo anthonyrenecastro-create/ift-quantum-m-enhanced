@@ -69,11 +69,11 @@ export async function pollLiveBenchmark(tasks: LiveTask[]): Promise<{ complete: 
 
 /* ---- v0.3 compiler assessment (3-way: raw vs optimized vs exact ideal) ---- */
 
-export interface AssessRun { depth: number; variant: 'raw' | 'optimized'; qasm: string; }
+export interface AssessRun { depth: number; variant: 'raw' | 'optimized' | 'ift_adaptive'; qasm: string; }
 export interface AssessCircuits {
   runs: AssessRun[];
   ideals: Record<string, number[]>;
-  metrics: Record<string, { raw_gates: number; opt_gates: number; raw_1q: number; raw_2q: number; opt_1q: number; opt_2q: number; reduction_pct: number; seed: number }>;
+  metrics: Record<string, { raw_gates: number; opt_gates: number; ift_gates: number; raw_1q: number; raw_2q: number; opt_1q: number; opt_2q: number; ift_1q: number; ift_2q: number; reduction_pct: number; ift_reduction_pct: number; ift_surgeries: number; seed: number }>;
   n_qubits: number;
   noise: { p1q: number; p2q: number };
 }
