@@ -1,0 +1,8 @@
+# Full local dev environment (visualization + testing + quantum).
+# Install with: pip install -r requirements-dev.txt
+# (Vercel production uses only numpy from pyproject.toml to stay under the
+# serverless bundle size limit; these are NOT installed on Vercel.)
+matplotlib>=3.7
+scipy>=1.10
+pytest>=8.0
+classiq
