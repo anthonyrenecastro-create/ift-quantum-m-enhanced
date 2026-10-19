@@ -1,1 +1,13 @@
-{"description":"IFT Quantum Manifold — React frontend + Python experiment API + TypeScript utility functions","name":"ift-quantum-m-enhanced","private":true,"scripts":{"build":"npm run build:frontend","build:frontend":"cd frontend && npm ci --no-audit --no-fund && npm run build && rm -rf ../dist && mv dist ../dist && rm -rf node_modules"},"version":"0.1.0"}
+{
+  "description": "IFT Quantum Manifold \u2014 React frontend + Python experiment API + TypeScript utility functions",
+  "name": "ift-quantum-m-enhanced",
+  "private": true,
+  "scripts": {
+    "build": "npm run build:frontend",
+    "build:frontend": "cd frontend && npm ci --no-audit --no-fund && npm run build && rm -rf ../dist && mv dist ../dist && rm -rf node_modules"
+  },
+  "version": "0.1.0",
+  "dependencies": {
+    "@aws-sdk/client-braket": "^3.879.0"
+  }
+}
