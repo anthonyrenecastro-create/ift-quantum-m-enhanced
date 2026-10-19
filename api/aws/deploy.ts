@@ -30,9 +30,12 @@ function signV4(p: SigV4Params): Record<string, string> {
   const amzDate = now.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const dateStamp = amzDate.slice(0, 8);
 
-  const headerNames = Object.keys(p.headers).map((h) => h.toLowerCase()).sort();
+  // S3 rejects requests where x-amz-* headers are present but unsigned —
+  // so x-amz-date must be part of the signed headers, not added after.
+  const headersToSign: Record<string, string> = { ...p.headers, 'x-amz-date': amzDate };
+  const headerNames = Object.keys(headersToSign).map((h) => h.toLowerCase()).sort();
   const canonicalHeaders = headerNames
-    .map((h) => `${h}:${p.headers[h].trim().replace(/\s+/g, ' ')}\n`)
+    .map((h) => `${h}:${headersToSign[h].trim().replace(/\s+/g, ' ')}\n`)
     .join('');
   const signedHeaders = headerNames.join(';');
   const payloadHash = sha256Hex(p.body || '');
@@ -60,8 +63,7 @@ function signV4(p: SigV4Params): Record<string, string> {
   const kSigning = hmac(kService, 'aws4_request');
   const signature = hmac(kSigning, stringToSign).toString('hex');
 
-  const out: Record<string, string> = { ...p.headers };
-  out['x-amz-date'] = amzDate;
+  const out: Record<string, string> = { ...p.headers, 'x-amz-date': amzDate };
   out['Authorization'] =
     `AWS4-HMAC-SHA256 Credential=${p.accessKeyId}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`;
