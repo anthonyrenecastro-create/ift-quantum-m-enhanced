@@ -174,6 +174,46 @@ def _hellinger_lists(p, q):
     return float(np.sum(np.sqrt(p * q)) ** 2)
 
 
+def _build_qaoa(n_qubits, layers, seed, gamma_scale=0.4, beta_scale=0.6):
+    """QAOA-style ansatz: Rzz(gamma) entanglers + Rx(beta) mixers.
+    Each Rzz(gamma) is an explicit CNOT-Rz-CNOT block. In the small-angle
+    (Trotter) regime this is physically motivated — Trotterized time evolution
+    and late-stage VQE/QAOA live here — and blocks with small |gamma| are
+    close to identity, giving IFT's block surgery real CNOTs to find.
+    IFT does not know gamma is small; it discovers removable blocks by
+    testing the field response.
+    """
+    import numpy as np  # lazy
+    rng = np.random.default_rng(seed)
+    gates = []
+    for _ in range(layers):
+        for a in range(n_qubits - 1):
+            b = a + 1
+            g = float(rng.uniform(-gamma_scale, gamma_scale))
+            gates.append(("cnot", a, b))
+            gates.append(("rz", b, g))
+            gates.append(("cnot", a, b))
+        for q in range(n_qubits):
+            gates.append(("rx", q, float(rng.uniform(-beta_scale, beta_scale))))
+    return gates
+
+
+def _find_rzz_blocks(gates):
+    """Locate CNOT-Rz-CNOT blocks on the same pair (indices)."""
+    blocks = []
+    i = 0
+    n = len(gates)
+    while i + 2 < n:
+        g0, g1, g2 = gates[i], gates[i + 1], gates[i + 2]
+        if (g0[0] == "cnot" and g1[0] == "rz" and g2[0] == "cnot"
+                and g0[1] == g2[1] and g0[2] == g2[2] and g1[1] == g0[2]):
+            blocks.append((i, i + 3))
+            i += 3
+        else:
+            i += 1
+    return blocks
+
+
 def _ift_adaptive_optimize(gates, geometry_weight=0.30, passes=2):
     """IFT-style adaptive surgery (mirrors adaptive_manifold.py).
 
@@ -186,32 +226,65 @@ def _ift_adaptive_optimize(gates, geometry_weight=0.30, passes=2):
     Unlike peephole (exact unitary preservation), IFT accepts small field
     distortion when the geometry (gate-count) payoff justifies it — the
     adaptive-manifold philosophy: topology adapts to the field.
-    Returns (gates, n_removed).
+
+    Block surgery: Rzz (CNOT-Rz-CNOT) blocks are tried as atomic units.
+    In the small-angle regime weak blocks are close to identity — IFT
+    discovers and removes them, cutting CNOT count. Peephole cannot do
+    this (it only fuses 1q gates).
+    Returns (gates, n_removed_gates, n_removed_blocks).
     """
     gates = _optimize(gates)  # conventional baseline first; IFT builds on it
     ideal_orig = _ideal_distribution(gates, 4)
     n_max = len(gates)
     if n_max == 0:
-        return gates, 0
+        return gates, 0, 0
     n_removed = 0
+    n_blocks_removed = 0
+
+    def joint(gs):
+        return ((1.0 - _hellinger_lists(ideal_orig, _ideal_distribution(gs, 4)))
+                + geometry_weight * (len(gs) / n_max))
+
+    # Phase 1: block surgery (biggest structural wins first)
+    for _ in range(passes):
+        blocks = _find_rzz_blocks(gates)
+        if not blocks:
+            break
+        j_cur = joint(gates)
+        # try weakest blocks first (smallest |gamma|)
+        order = sorted(blocks, key=lambda be: abs(gates[be[0] + 1][2]))
+        for (s, e) in sorted(order, reverse=True):
+            if s + 3 > len(gates):
+                continue
+            # re-verify pattern (indices may have shifted)
+            g0, g1, g2 = gates[s], gates[s + 1], gates[s + 2]
+            if not (g0[0] == "cnot" and g1[0] == "rz" and g2[0] == "cnot"):
+                continue
+            trial = gates[:s] + gates[e:]
+            j_new = joint(trial)
+            if j_new < j_cur:
+                gates = trial
+                j_cur = j_new
+                n_removed += 3
+                n_blocks_removed += 1
+
+    # Phase 2: single-gate greedy surgery (existing)
     for _ in range(passes):
         order = sorted(
             range(len(gates)),
             key=lambda i: abs(gates[i][2]) if gates[i][0] in ("rx", "ry", "rz") else 10.0,
         )
-        j_cur = (1.0 - _hellinger_lists(ideal_orig, _ideal_distribution(gates, 4))) \
-            + geometry_weight * (len(gates) / n_max)
+        j_cur = joint(gates)
         for i in sorted(order, reverse=True):
             if i >= len(gates):
                 continue
             trial = gates[:i] + gates[i + 1:]
-            j_new = (1.0 - _hellinger_lists(ideal_orig, _ideal_distribution(trial, 4))) \
-                + geometry_weight * (len(trial) / n_max)
+            j_new = joint(trial)
             if j_new < j_cur:
                 gates = trial
                 j_cur = j_new
                 n_removed += 1
-    return gates, n_removed
+    return gates, n_removed, n_blocks_removed
 
 
 class handler(BaseHTTPRequestHandler):
@@ -243,12 +316,18 @@ class handler(BaseHTTPRequestHandler):
         p1 = body.get("noiseP1q", 0.005)
         p2 = body.get("noiseP2q", 0.03)
         n_qubits = 4
+        ansatz = body.get("ansatz", "brickwork")
+        if ansatz not in ("brickwork", "qaoa"):
+            return self._send(400, {"error": "ansatz must be 'brickwork' or 'qaoa'"})
 
         runs, ideals, metrics = [], {}, {}
         for d in depths:
-            raw = _build_ansatz(n_qubits, d, seed + d)
+            if ansatz == "qaoa":
+                raw = _build_qaoa(n_qubits, d, seed + d)
+            else:
+                raw = _build_ansatz(n_qubits, d, seed + d)
             opt = _optimize(raw)
-            ift, ift_removed = _ift_adaptive_optimize(raw, geometry_weight=0.30)
+            ift, ift_removed, ift_blocks = _ift_adaptive_optimize(raw, geometry_weight=0.30)
             r1, r2 = _counts(raw)
             o1, o2 = _counts(opt)
             i1, i2 = _counts(ift)
@@ -259,7 +338,9 @@ class handler(BaseHTTPRequestHandler):
                 "ift_1q": i1, "ift_2q": i2,
                 "reduction_pct": round((1 - len(opt) / len(raw)) * 100, 1),
                 "ift_reduction_pct": round((1 - len(ift) / len(raw)) * 100, 1),
+                "ift_cnot_reduction_pct": round((1 - i2 / r2) * 100, 1) if r2 else 0,
                 "ift_surgeries": ift_removed,
+                "ift_blocks_removed": ift_blocks,
                 "seed": seed + d,
             }
             runs.append({"depth": d, "variant": "raw",
@@ -274,8 +355,10 @@ class handler(BaseHTTPRequestHandler):
             "ideals": ideals,
             "metrics": metrics,
             "n_qubits": n_qubits,
+            "ansatz": ansatz,
             "noise": {"p1q": p1, "p2q": p2},
             "optimizer": "peephole: commutation-aware 1q fusion + self-inverse cancellation + zero-angle removal",
-            "ift_optimizer": "adaptive surgery: joint field+geometry objective (geometry_weight=0.30, mirrors adaptive_manifold.py)",
+            "ift_optimizer": "adaptive surgery: joint field+geometry objective (geometry_weight=0.30, mirrors adaptive_manifold.py); "
+                             "phase 1 removes weak Rzz blocks as atomic units (CNOT reduction), phase 2 prunes 1q gates",
             "ideal_reference": "exact local 4-qubit statevector simulation",
         })

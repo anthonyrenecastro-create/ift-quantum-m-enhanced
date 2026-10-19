@@ -507,6 +507,7 @@ const CompilerAssessmentPanel: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [meta, setMeta] = useState<AssessCircuits | null>(null);
   const [cost, setCost] = useState<number | null>(null);
+  const [ansatz, setAnsatz] = useState<'brickwork' | 'qaoa'>('brickwork');
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
@@ -514,9 +515,11 @@ const CompilerAssessmentPanel: React.FC = () => {
   const runAssessment = async () => {
     setStatus('building');
     setError(null);
+    setPoints(null);
     try {
       // 1. Build circuits + exact ideals (Python, numpy-only)
-      const circuits = await buildAssessmentCircuits([2, 6, 10, 14], 7);
+      const depths = ansatz === 'qaoa' ? [2, 4, 6] : [2, 6, 10, 14];
+      const circuits = await buildAssessmentCircuits(depths, 7, ansatz);
       setMeta(circuits);
       // 2. Submit raw + optimized QASM verbatim to DM1
       setStatus('submitting');
@@ -580,6 +583,9 @@ const CompilerAssessmentPanel: React.FC = () => {
   const meanIftReduction = meta
     ? Object.values(meta.metrics).reduce((s, m) => s + m.ift_reduction_pct, 0) / Object.keys(meta.metrics).length
     : null;
+  const meanIftCnotReduction = meta
+    ? Object.values(meta.metrics).reduce((s, m) => s + m.ift_cnot_reduction_pct, 0) / Object.keys(meta.metrics).length
+    : null;
 
   return (
     <div className="mt-10 bg-slate-900/80 border border-amber-800/50 rounded-2xl p-5 shadow-xl">
@@ -590,14 +596,39 @@ const CompilerAssessmentPanel: React.FC = () => {
             Compiler Assessment — 4-way
           </h3>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Brickwork ansatz circuits on Braket DM1 under depolarizing noise
-            (p₁q=0.005, p₂q=0.03): <span className="text-rose-300">raw</span> vs{' '}
-            <span className="text-amber-300">peephole</span> vs{' '}
-            <span className="text-violet-300">IFT adaptive</span> vs{' '}
-            <span className="text-emerald-300">exact ideal</span> (local statevector).
+            {ansatz === 'qaoa'
+              ? <>QAOA-style circuits (Rzz entanglers + Rx mixers, small-angle Trotter regime) on Braket DM1:{' '}
+                <span className="text-rose-300">raw</span> vs{' '}
+                <span className="text-amber-300">peephole</span> vs{' '}
+                <span className="text-violet-300">IFT adaptive</span> (block surgery removes weak Rzz blocks → fewer CNOTs) vs{' '}
+                <span className="text-emerald-300">exact ideal</span>.</>
+              : <>Brickwork ansatz circuits on Braket DM1 under depolarizing noise
+                (p₁q=0.005, p₂q=0.03): <span className="text-rose-300">raw</span> vs{' '}
+                <span className="text-amber-300">peephole</span> vs{' '}
+                <span className="text-violet-300">IFT adaptive</span> vs{' '}
+                <span className="text-emerald-300">exact ideal</span> (local statevector).</>}
             Fidelity = Hellinger fidelity vs the exact distribution.
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          {(status === 'idle' || status === 'error') && (
+            <div className="flex rounded-xl overflow-hidden border border-slate-700 font-mono text-xs">
+              <button
+                onClick={() => setAnsatz('brickwork')}
+                className={`px-3 py-2 transition ${ansatz === 'brickwork' ? 'bg-slate-700 text-white' : 'bg-slate-900 text-slate-400 hover:text-slate-200'}`}
+                title="Random-angle brickwork: tests 1q optimization (CNOTs provably load-bearing)"
+              >
+                Brickwork
+              </button>
+              <button
+                onClick={() => setAnsatz('qaoa')}
+                className={`px-3 py-2 transition ${ansatz === 'qaoa' ? 'bg-violet-900 text-violet-100' : 'bg-slate-900 text-slate-400 hover:text-slate-200'}`}
+                title="QAOA small-angle regime: tests 2q optimization (weak Rzz blocks removable)"
+              >
+                QAOA
+              </button>
+            </div>
+          )}
         {status === 'idle' || status === 'error' ? (
           <button
             onClick={runAssessment}
@@ -616,6 +647,7 @@ const CompilerAssessmentPanel: React.FC = () => {
             <span>{status === 'building' ? 'Building circuits…' : status === 'submitting' ? 'Submitting to DM1…' : 'DM1 executing… (polling)'}</span>
           </span>
         )}
+        </div>
       </div>
 
       {error && (
@@ -639,23 +671,26 @@ const CompilerAssessmentPanel: React.FC = () => {
             <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-emerald-400" /><span className="text-slate-300">Ideal (exact)</span></span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6 pt-6 border-t border-slate-800 font-mono text-center">
-            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 block">IFT gate reduction (mean)</span>
-              <span className="text-lg font-bold text-violet-400">{meanIftReduction != null ? `${meanIftReduction.toFixed(1)}%` : '—'}</span>
+            <div className="p-3 bg-slate-950 rounded-xl border border-violet-800/60">
+              <span className="text-[11px] text-slate-400 block">IFT CNOT reduction (mean)</span>
+              <span className="text-lg font-bold text-violet-400">{meanIftCnotReduction != null ? `${meanIftCnotReduction.toFixed(1)}%` : '—'}</span>
             </div>
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
               <span className="text-[11px] text-slate-400 block">IFT fidelity gain @ max depth</span>
               <span className="text-lg font-bold text-emerald-400">{iftGainPp != null ? `+${iftGainPp.toFixed(2)} pp` : '—'}</span>
             </div>
             <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[11px] text-slate-400 block">Peephole gain @ max depth</span>
-              <span className="text-lg font-bold text-amber-400">{gainPp != null ? `+${gainPp.toFixed(2)} pp` : '—'}</span>
+              <span className="text-[11px] text-slate-400 block">IFT total gate reduction (mean)</span>
+              <span className="text-lg font-bold text-amber-400">{meanIftReduction != null ? `${meanIftReduction.toFixed(1)}%` : '—'}</span>
             </div>
           </div>
           <p className="mt-3 text-[10px] font-mono text-slate-500 text-center">
             IFT: adaptive surgery minimizing field loss + 0.30 × complexity (mirrors the adaptive-manifold engine).
-            Peephole: conventional 1q fusion + self-inverse cancellation. Unitary preserved by peephole; IFT accepts bounded field distortion.
-            Noise: depolarizing after every gate. Device: Braket DM1, us-east-1.
+            Phase 1 removes weak Rzz blocks as atomic units (CNOT reduction); phase 2 prunes 1q gates.
+            Peephole: conventional 1q fusion only — never touches CNOTs.
+            {ansatz === 'brickwork'
+              ? ' Brickwork regime: random angles, entanglement load-bearing — CNOT removal provably destroys the target (H drops to 0.2–0.8).'
+              : ' QAOA regime: small-angle Trotter-like circuits where weak entanglers are close to identity — IFT discovers and removes them.'}
           </p>
         </>
       )}

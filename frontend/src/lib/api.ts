@@ -73,18 +73,19 @@ export interface AssessRun { depth: number; variant: 'raw' | 'optimized' | 'ift_
 export interface AssessCircuits {
   runs: AssessRun[];
   ideals: Record<string, number[]>;
-  metrics: Record<string, { raw_gates: number; opt_gates: number; ift_gates: number; raw_1q: number; raw_2q: number; opt_1q: number; opt_2q: number; ift_1q: number; ift_2q: number; reduction_pct: number; ift_reduction_pct: number; ift_surgeries: number; seed: number }>;
+  metrics: Record<string, { raw_gates: number; opt_gates: number; ift_gates: number; raw_1q: number; raw_2q: number; opt_1q: number; opt_2q: number; ift_1q: number; ift_2q: number; reduction_pct: number; ift_reduction_pct: number; ift_cnot_reduction_pct: number; ift_surgeries: number; ift_blocks_removed: number; seed: number }>;
   n_qubits: number;
+  ansatz: string;
   noise: { p1q: number; p2q: number };
 }
 export interface AssessTask { depth: number; variant: string; taskArn: string; }
 export interface AssessResult extends AssessTask { status: string; fidelity?: number; shots?: number; }
 
-export async function buildAssessmentCircuits(depths?: number[], seed?: number): Promise<AssessCircuits> {
+export async function buildAssessmentCircuits(depths?: number[], seed?: number, ansatz?: 'brickwork' | 'qaoa'): Promise<AssessCircuits> {
   const res = await fetch('/api/quantum/circuits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ depths, seed }),
+    body: JSON.stringify({ depths, seed, ansatz: ansatz ?? 'brickwork' }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
