@@ -65,13 +65,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const rl = rateLimit(`braket:${clientIp(req)}`, { windowMs: 60_000, maxHits: 10 });
   if (!rl.allowed) return res.status(429).json({ error: 'Rate limited', retryAfterMs: rl.retryAfterMs });
 
-  const v = validateSubmitBody(req.body || {});
-  if (!v.ok) return res.status(400).json({ error: v.error });
-  const depths = v.depths!;
-  const shots = v.shots!;
-  const noiseP = v.noiseP!;
+  const body = req.body || {};
 
-  const tasksRequested = depths.length * 2; // noisy + ideal per depth
+  // Mode B: custom QASM runs (compiler assessment). Each run carries its own
+  // QASM; the server only validates size/count and submits verbatim.
+  interface CustomRun { depth: number; variant: string; qasm: string; }
+  const customRuns = Array.isArray(body.runs) ? (body.runs as CustomRun[]) : null;
+  const s3Prefix = typeof body.s3Prefix === 'string' && /^[a-z0-9\-\/]{1,80}$/.test(body.s3Prefix)
+    ? body.s3Prefix : RESULTS_PREFIX;
+
+  let depths: number[], shots: number, noiseP: number, tasksRequested: number;
+  if (customRuns) {
+    if (customRuns.length === 0 || customRuns.length > 16) {
+      return res.status(400).json({ error: 'runs must contain 1-16 entries' });
+    }
+    for (const r of customRuns) {
+      if (!Number.isInteger(r.depth) || typeof r.variant !== 'string' || typeof r.qasm !== 'string') {
+        return res.status(400).json({ error: 'each run needs {depth:int, variant:string, qasm:string}' });
+      }
+      if (r.qasm.length > 200000) return res.status(400).json({ error: 'qasm too large (max 200KB per run)' });
+      if (!r.qasm.includes('OPENQASM 3.0')) return res.status(400).json({ error: 'qasm must be OpenQASM 3.0' });
+    }
+    shots = Number.isInteger(body.shots) && body.shots >= 10 && body.shots <= 2000 ? body.shots : 300;
+    noiseP = 0; depths = []; tasksRequested = customRuns.length;
+  } else {
+    const v = validateSubmitBody(body);
+    if (!v.ok) return res.status(400).json({ error: v.error });
+    depths = v.depths!;
+    shots = v.shots!;
+    noiseP = v.noiseP!;
+    tasksRequested = depths.length * 2; // noisy + ideal per depth
+  }
+
   const quota = checkBraketQuota(tasksRequested);
   if (!quota.allowed) {
     return res.status(429).json({ error: 'Daily Braket task quota exhausted', quota: { used: quota.used, limit: quota.limit } });
@@ -92,18 +117,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const tasks: Array<{ depth: number; condition: string; taskArn: string }> = [];
   try {
-    for (const depth of depths) {
-      for (const condition of ['noisy', 'ideal'] as const) {
-        const qasm = buildMirrorQasm(depth, condition === 'noisy', noiseP);
+    if (customRuns) {
+      for (const r of customRuns) {
         const out = await client.send(new CreateQuantumTaskCommand({
-          action: toAction(qasm),
+          action: toAction(r.qasm),
           deviceArn: DM1_ARN,
           shots,
           outputS3Bucket: RESULTS_BUCKET,
-          outputS3KeyPrefix: RESULTS_PREFIX,
-          clientToken: `ift-live-${Date.now()}-${depth}-${condition}`.slice(0, 64),
+          outputS3KeyPrefix: s3Prefix,
+          clientToken: `ift-assess-${Date.now()}-${r.depth}-${r.variant}`.slice(0, 64),
         }));
-        tasks.push({ depth, condition, taskArn: out.quantumTaskArn || '' });
+        tasks.push({ depth: r.depth, condition: r.variant, taskArn: out.quantumTaskArn || '' });
+      }
+    } else {
+      for (const depth of depths) {
+        for (const condition of ['noisy', 'ideal'] as const) {
+          const qasm = buildMirrorQasm(depth, condition === 'noisy', noiseP);
+          const out = await client.send(new CreateQuantumTaskCommand({
+            action: toAction(qasm),
+            deviceArn: DM1_ARN,
+            shots,
+            outputS3Bucket: RESULTS_BUCKET,
+            outputS3KeyPrefix: s3Prefix,
+            clientToken: `ift-live-${Date.now()}-${depth}-${condition}`.slice(0, 64),
+          }));
+          tasks.push({ depth, condition, taskArn: out.quantumTaskArn || '' });
+        }
       }
     }
   } catch (e: any) {
@@ -119,6 +158,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   return res.status(200).json({
     tasks, shots, noiseP, device: 'DM1',
     estimatedCostUsd: +cost.toFixed(4),
-    note: 'AWS Braket DM1 density-matrix simulator; noisy line uses depolarizing noise pragmas',
+    s3Prefix,
+    note: customRuns
+      ? 'Custom QASM runs submitted verbatim to Braket DM1 (density-matrix simulator)'
+      : 'AWS Braket DM1 density-matrix simulator; noisy line uses depolarizing noise pragmas',
   });
 }

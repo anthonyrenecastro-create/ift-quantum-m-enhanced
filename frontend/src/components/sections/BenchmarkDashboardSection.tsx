@@ -3,6 +3,10 @@ import { useExperiment } from '../../context/ExperimentContext.tsx';
 import type { BenchmarkMetrics } from '../../types/ift.ts';
 import { submitLiveBenchmark, pollLiveBenchmark, type LiveTask, type LiveResult } from '../../lib/api.ts';
 import {
+  buildAssessmentCircuits, submitAssessmentRuns, pollAssessment,
+  type AssessCircuits,
+} from '../../lib/api.ts';
+import {
   BarChart3,
   FileJson,
   Zap,
@@ -472,7 +476,177 @@ export const BenchmarkDashboardSection: React.FC = () => {
 
         </div>
 
+        {/* v0.3: Compiler assessment — 3-way non-trivial benchmark */}
+        <CompilerAssessmentPanel />
+
       </div>
     </section>
+  );
+};
+
+/**
+ * CompilerAssessmentPanel: non-trivial 3-way assessment.
+ *
+ * Compares, under identical depolarizing noise on Braket DM1:
+ *   raw       — brickwork ansatz circuit, unoptimized
+ *   optimized — same circuit after a commutation-aware peephole pass
+ *               (1q rotation fusion + self-inverse cancellation)
+ *   ideal     — exact local statevector distribution (the functional reference)
+ *
+ * Fidelity = Hellinger fidelity between measured and ideal distributions.
+ * Every number is measured or exactly computed; the optimizer provably
+ * preserves the unitary (equivalence = 1.0 by construction).
+ */
+interface AssessPoint { depth: number; raw: number | null; optimized: number | null; }
+
+const CompilerAssessmentPanel: React.FC = () => {
+  const [points, setPoints] = useState<AssessPoint[] | null>(null);
+  const [status, setStatus] = useState<'idle' | 'building' | 'submitting' | 'running' | 'done' | 'error'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [meta, setMeta] = useState<AssessCircuits | null>(null);
+  const [cost, setCost] = useState<number | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+
+  const runAssessment = async () => {
+    setStatus('building');
+    setError(null);
+    try {
+      // 1. Build circuits + exact ideals (Python, numpy-only)
+      const circuits = await buildAssessmentCircuits([2, 6, 10, 14], 7);
+      setMeta(circuits);
+      // 2. Submit raw + optimized QASM verbatim to DM1
+      setStatus('submitting');
+      const { tasks, s3Prefix, estimatedCostUsd } = await submitAssessmentRuns(circuits.runs, 500);
+      setCost(estimatedCostUsd);
+      // 3. Poll until complete, computing Hellinger vs exact ideals
+      setStatus('running');
+      const pollOnce = async () => {
+        try {
+          const { complete, results } = await pollAssessment(tasks, circuits.ideals, s3Prefix);
+          const byDepth = new Map<number, AssessPoint>();
+          for (const r of results) {
+            if (r.status !== 'COMPLETED' || r.fidelity == null) continue;
+            const p = byDepth.get(r.depth) || { depth: r.depth, raw: null, optimized: null };
+            if (r.variant === 'raw') p.raw = r.fidelity;
+            else p.optimized = r.fidelity;
+            byDepth.set(r.depth, p);
+          }
+          const sorted = [...byDepth.values()].sort((a, b) => a.depth - b.depth);
+          if (sorted.length) setPoints(sorted);
+          if (complete) {
+            if (pollRef.current) clearInterval(pollRef.current);
+            setStatus('done');
+          }
+        } catch (e: any) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          setStatus('error');
+          setError(String(e?.message || e).slice(0, 200));
+        }
+      };
+      await pollOnce();
+      pollRef.current = setInterval(pollOnce, 15000);
+    } catch (e: any) {
+      setStatus('error');
+      setError(String(e?.message || e).slice(0, 200));
+    }
+  };
+
+  const width = 640, height = 240, padding = 36;
+  const plotW = width - padding * 2, plotH = height - padding * 2;
+  const line = (get: (p: AssessPoint) => number | null) => {
+    if (!points) return '';
+    return points.map((p, i) => {
+      const v = get(p);
+      if (v == null) return '';
+      const x = padding + (i / (points.length - 1)) * plotW;
+      const y = padding + (1 - v) * plotH;
+      return `${x},${y}`;
+    }).filter(Boolean).join(' ');
+  };
+
+  const last = points && points.length ? points[points.length - 1] : null;
+  const gainPp = last && last.raw != null && last.optimized != null
+    ? (last.optimized - last.raw) * 100 : null;
+  const meanReduction = meta
+    ? Object.values(meta.metrics).reduce((s, m) => s + m.reduction_pct, 0) / Object.keys(meta.metrics).length
+    : null;
+
+  return (
+    <div className="mt-10 bg-slate-900/80 border border-amber-800/50 rounded-2xl p-5 shadow-xl">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+        <div>
+          <h3 className="font-mono text-sm font-bold text-white flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+            Compiler Assessment — 3-way
+          </h3>
+          <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+            Brickwork ansatz circuits on Braket DM1 under depolarizing noise
+            (p₁q=0.005, p₂q=0.03): <span className="text-rose-300">raw</span> vs{' '}
+            <span className="text-amber-300">peephole-optimized</span> vs{' '}
+            <span className="text-emerald-300">exact ideal</span> (local statevector).
+            Fidelity = Hellinger fidelity vs the exact distribution.
+          </p>
+        </div>
+        {status === 'idle' || status === 'error' ? (
+          <button
+            onClick={runAssessment}
+            className="px-3.5 py-2 rounded-xl bg-amber-950 hover:bg-amber-900 border border-amber-700 text-amber-200 font-mono text-xs flex items-center gap-2 transition whitespace-nowrap"
+          >
+            <Zap className="w-4 h-4 text-amber-300" />
+            <span>Run 3-way assessment</span>
+          </button>
+        ) : status === 'done' ? (
+          <span className="px-3 py-1.5 rounded-full bg-emerald-950/70 border border-emerald-700/60 text-xs font-mono text-emerald-300">
+            Complete · measured on DM1{cost != null ? ` · est. $${cost.toFixed(2)}` : ''}
+          </span>
+        ) : (
+          <span className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 font-mono text-xs flex items-center gap-2">
+            <span className="w-3 h-3 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
+            <span>{status === 'building' ? 'Building circuits…' : status === 'submitting' ? 'Submitting to DM1…' : 'DM1 executing… (polling)'}</span>
+          </span>
+        )}
+      </div>
+
+      {error && (
+        <div className="mb-4 px-4 py-2.5 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-200 font-mono text-xs">
+          Assessment failed: {error}
+        </div>
+      )}
+
+      {points && points.length > 0 && (
+        <>
+          <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
+            <polyline fill="none" stroke="#f43f5e" strokeWidth="2.5" points={line(p => p.raw)} />
+            <polyline fill="none" stroke="#fbbf24" strokeWidth="2.5" points={line(p => p.optimized)} />
+            <polyline fill="none" stroke="#10b981" strokeWidth="2" strokeDasharray="6,4" points={line(() => 1.0)} />
+          </svg>
+          <div className="flex items-center justify-center gap-6 mt-3 font-mono text-xs">
+            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-rose-500" /><span className="text-slate-300">Raw (measured)</span></span>
+            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-amber-400" /><span className="text-slate-300">Optimized (measured)</span></span>
+            <span className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-emerald-400" /><span className="text-slate-300">Ideal (exact)</span></span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-6 pt-6 border-t border-slate-800 font-mono text-center">
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+              <span className="text-[11px] text-slate-400 block">Mean gate reduction</span>
+              <span className="text-lg font-bold text-amber-400">{meanReduction != null ? `${meanReduction.toFixed(1)}%` : '—'}</span>
+            </div>
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+              <span className="text-[11px] text-slate-400 block">Fidelity gain @ max depth</span>
+              <span className="text-lg font-bold text-emerald-400">{gainPp != null ? `+${gainPp.toFixed(2)} pp` : '—'}</span>
+            </div>
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+              <span className="text-[11px] text-slate-400 block">Raw fidelity @ max depth</span>
+              <span className="text-lg font-bold text-rose-400">{last && last.raw != null ? `${(last.raw * 100).toFixed(1)}%` : '—'}</span>
+            </div>
+          </div>
+          <p className="mt-3 text-[10px] font-mono text-slate-500 text-center">
+            Optimizer: commutation-aware peephole (1q fusion + self-inverse cancellation). Unitary preserved exactly.
+            Noise: depolarizing after every gate. Device: Braket DM1, us-east-1.
+          </p>
+        </>
+      )}
+    </div>
   );
 };

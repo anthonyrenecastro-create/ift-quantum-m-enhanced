@@ -66,3 +66,49 @@ export async function pollLiveBenchmark(tasks: LiveTask[]): Promise<{ complete: 
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
+
+/* ---- v0.3 compiler assessment (3-way: raw vs optimized vs exact ideal) ---- */
+
+export interface AssessRun { depth: number; variant: 'raw' | 'optimized'; qasm: string; }
+export interface AssessCircuits {
+  runs: AssessRun[];
+  ideals: Record<string, number[]>;
+  metrics: Record<string, { raw_gates: number; opt_gates: number; raw_1q: number; raw_2q: number; opt_1q: number; opt_2q: number; reduction_pct: number; seed: number }>;
+  n_qubits: number;
+  noise: { p1q: number; p2q: number };
+}
+export interface AssessTask { depth: number; variant: string; taskArn: string; }
+export interface AssessResult extends AssessTask { status: string; fidelity?: number; shots?: number; }
+
+export async function buildAssessmentCircuits(depths?: number[], seed?: number): Promise<AssessCircuits> {
+  const res = await fetch('/api/quantum/circuits', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ depths, seed }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export async function submitAssessmentRuns(runs: AssessRun[], shots?: number): Promise<{ tasks: AssessTask[]; s3Prefix: string; estimatedCostUsd: number; device: string }> {
+  const res = await fetch('/api/braket/submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ runs, shots: shots ?? 500, s3Prefix: 'braket-results/compiler-assessment' }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+export async function pollAssessment(tasks: AssessTask[], ideals: Record<string, number[]>, s3Prefix: string): Promise<{ complete: boolean; results: AssessResult[] }> {
+  const res = await fetch('/api/quantum/poll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tasks, ideals, s3Prefix }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
